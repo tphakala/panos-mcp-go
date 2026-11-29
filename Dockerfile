@@ -23,7 +23,9 @@ FROM alpine:3.24
 WORKDIR /app
 
 # ca-certificates lets the server verify the firewall's TLS chain against the
-# system trust store. A private CA is supplied at runtime through PANOS_CA_CERT.
+# system trust store. A private CA is supplied at runtime through PANOS_CA_CERT,
+# and a client certificate and key for mutual TLS through PANOS_CLIENT_CERT and
+# PANOS_CLIENT_KEY, mounted readable by the non-root appuser below.
 RUN apk add --no-cache ca-certificates
 
 # Run as a non-root user. --chown on the copy avoids a second layer that would

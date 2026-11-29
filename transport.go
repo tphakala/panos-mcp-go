@@ -22,10 +22,12 @@ var errDeviceRequestTimeout = errors.New("device request timed out")
 
 // deviceTLSConfig builds the TLS policy for device connections: verification on
 // unless cfg.SkipVerify, trusting pool when it is non-nil (PANOS_CA_CERT) and the
-// system roots otherwise.
-func deviceTLSConfig(cfg *Config, pool *x509.CertPool) *tls.Config {
+// system roots otherwise, and presenting certs as the client certificate when
+// non-empty (PANOS_CLIENT_CERT, PANOS_CLIENT_KEY).
+func deviceTLSConfig(cfg *Config, pool *x509.CertPool, certs []tls.Certificate) *tls.Config {
 	return &tls.Config{
-		RootCAs: pool,
+		RootCAs:      pool,
+		Certificates: certs,
 		//nolint:gosec // G402: mirrors the explicit PANOS_SKIP_VERIFY opt-in; LoadConfig rejects the CA+skip-verify combination, so this is false whenever a CA pool is in use
 		InsecureSkipVerify: cfg.SkipVerify,
 		MinVersion:         tls.VersionTLS12,
@@ -65,12 +67,12 @@ func deviceTransport(tc *tls.Config) (*http.Transport, error) {
 // "http" is registered to refuse: a redirect from https to plain http would
 // otherwise bypass the wrapper and carry pango's API key header in the clear
 // (net/http copies it to redirect hops, client.go:820-841).
-func newPangoTransport(cfg *Config, pool *x509.CertPool) (*http.Transport, error) {
-	inner, err := deviceTransport(deviceTLSConfig(cfg, pool))
+func newPangoTransport(cfg *Config, pool *x509.CertPool, certs []tls.Certificate) (*http.Transport, error) {
+	inner, err := deviceTransport(deviceTLSConfig(cfg, pool, certs))
 	if err != nil {
 		return nil, err
 	}
-	outer, err := deviceTransport(deviceTLSConfig(cfg, pool))
+	outer, err := deviceTransport(deviceTLSConfig(cfg, pool, certs))
 	if err != nil {
 		return nil, err
 	}

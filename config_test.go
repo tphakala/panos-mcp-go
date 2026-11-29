@@ -15,6 +15,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -33,7 +34,7 @@ import (
 // that reddens if a bare LOG_LEVEL read is added back.
 var configEnvVars = []string{
 	"PANOS_HOST", "PANOS_HOSTNAME", "PANOS_PORT", "PANOS_API_KEY", "PANOS_USERNAME", "PANOS_PASSWORD",
-	"PANOS_SKIP_VERIFY", "PANOS_SKIP_VERIFY_CERTIFICATE", "PANOS_CA_CERT",
+	"PANOS_SKIP_VERIFY", "PANOS_SKIP_VERIFY_CERTIFICATE", "PANOS_CA_CERT", "PANOS_CLIENT_CERT", "PANOS_CLIENT_KEY",
 	"PANOS_ALLOW_WRITES", "PANOS_READ_ONLY", "PANOS_JOB_WAIT", "PANOS_REQUEST_TIMEOUT",
 	"MCP_TRANSPORT", "MCP_HTTP_HOST", "MCP_HTTP_PORT", "MCP_HTTP_TOKEN", "PANOS_LOG_LEVEL", "LOG_LEVEL",
 }
@@ -537,7 +538,7 @@ func TestConfigRedactsSecrets(t *testing.T) {
 	slog.New(slog.NewJSONHandler(&nested, nil)).
 		Info("nested", "ctx", struct{ Cfg Config }{cfg})
 
-	//nolint:musttag // Config is not a JSON API type. It is marshalled here only to prove the json:"-" tags keep the credentials out.
+	//nolint:musttag,gosec // Config is not a JSON API type. It is marshalled here only to prove the json:"-" tags keep the credentials out. G117 flags ClientKey by name, but it holds a file path, not key material.
 	marshalled, err := json.Marshal(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -630,6 +631,18 @@ func TestLoadConfigTrimsStringInputs(t *testing.T) {
 // file loadCACertPool will accept.
 func writeTestCA(t *testing.T) string {
 	t.Helper()
+	ca, _ := newTestCA(t)
+	path := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Raw}), 0o600); err != nil {
+		t.Fatalf("write ca: %v", err)
+	}
+	return path
+}
+
+// newTestCA generates a throwaway self-signed ECDSA P-256 CA and returns its
+// certificate and key.
+func newTestCA(t *testing.T) (*x509.Certificate, *ecdsa.PrivateKey) {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatalf("generate key: %v", err)
@@ -647,11 +660,51 @@ func writeTestCA(t *testing.T) string {
 	if err != nil {
 		t.Fatalf("create cert: %v", err)
 	}
-	path := filepath.Join(t.TempDir(), "ca.pem")
-	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
-		t.Fatalf("write ca: %v", err)
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatalf("parse cert: %v", err)
 	}
-	return path
+	return cert, key
+}
+
+// writeTestClientCert generates a throwaway CA and a client-auth leaf it signs,
+// writes the leaf as a CERTIFICATE PEM and its key as a PKCS#8 PRIVATE KEY PEM
+// into a temp dir, and returns both paths and a pool holding the CA, which an
+// mTLS test server uses as ClientCAs.
+func writeTestClientCert(t *testing.T) (certPath, keyPath string, caPool *x509.CertPool) {
+	t.Helper()
+	caCert, caKey := newTestCA(t)
+	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate leaf key: %v", err)
+	}
+	leafTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(2),
+		Subject:      pkix.Name{CommonName: "panos-mcp-go test client"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, caCert, &leafKey.PublicKey, caKey)
+	if err != nil {
+		t.Fatalf("create leaf cert: %v", err)
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(leafKey)
+	if err != nil {
+		t.Fatalf("marshal leaf key: %v", err)
+	}
+	dir := t.TempDir()
+	certPath, keyPath = filepath.Join(dir, "client.pem"), filepath.Join(dir, "client.key")
+	if err := os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER}), 0o600); err != nil {
+		t.Fatalf("write client cert: %v", err)
+	}
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
+		t.Fatalf("write client key: %v", err)
+	}
+	caPool = x509.NewCertPool()
+	caPool.AddCert(caCert)
+	return certPath, keyPath, caPool
 }
 
 // TestIsLoopback pins the loopback classification that the MCP_HTTP_TOKEN guard
@@ -814,4 +867,103 @@ func TestLoadConfigValidatesCACert(t *testing.T) {
 			t.Fatalf("CACert = %q, want trimmed %q", cfg.CACert, ca)
 		}
 	})
+}
+
+// TestLoadConfigValidatesClientCert pins that PANOS_CLIENT_CERT and
+// PANOS_CLIENT_KEY are validated as a pair at load time, that each failure names
+// the variable to fix, and that no error echoes private key material (issue
+// #156).
+func TestLoadConfigValidatesClientCert(t *testing.T) {
+	certPath, keyPath, _ := writeTestClientCert(t)
+	_, otherKeyPath, _ := writeTestClientCert(t)
+	readFile := func(path string) string {
+		t.Helper()
+		b, err := os.ReadFile(path) //nolint:gosec // G304: a temp file this test wrote
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	writeKey := func(t *testing.T, block *pem.Block) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "enc.key")
+		if err := os.WriteFile(path, pem.EncodeToMemory(block), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	payload := bytes.Repeat([]byte{0x5a}, 32)
+	pkcs8Encrypted := writeKey(t, &pem.Block{Type: "ENCRYPTED PRIVATE KEY", Bytes: payload})
+	legacyEncrypted := writeKey(t, &pem.Block{
+		Type:    "RSA PRIVATE KEY",
+		Headers: map[string]string{"Proc-Type": "4,ENCRYPTED", "DEK-Info": "AES-128-CBC,00112233445566778899AABBCCDDEEFF"},
+		Bytes:   payload,
+	})
+	// A combined file whose key block follows a certificate block.
+	certThenEncrypted := filepath.Join(t.TempDir(), "combined.pem")
+	combined := readFile(certPath) + string(pem.EncodeToMemory(&pem.Block{Type: "ENCRYPTED PRIVATE KEY", Bytes: payload}))
+	if err := os.WriteFile(certThenEncrypted, []byte(combined), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The first base64 line of each key file: material no error may echo.
+	keyFiles := []string{keyPath, otherKeyPath, pkcs8Encrypted, legacyEncrypted}
+	keyLines := make([]string, 0, len(keyFiles))
+	for _, path := range keyFiles {
+		keyLines = append(keyLines, strings.Split(readFile(path), "\n")[1])
+	}
+
+	tests := []struct {
+		name, cert, key string
+		want            []string
+	}{
+		{name: "cert without key", cert: certPath, want: []string{"PANOS_CLIENT_KEY is not"}},
+		{name: "key without cert", key: keyPath, want: []string{"PANOS_CLIENT_CERT is not"}},
+		{name: "unreadable cert", cert: "/nonexistent/client.pem", key: keyPath, want: []string{"reading PANOS_CLIENT_CERT"}},
+		{name: "unreadable key", cert: certPath, key: "/nonexistent/client.key", want: []string{"reading PANOS_CLIENT_KEY"}},
+		{name: "key content pasted as the cert path", cert: readFile(keyPath), key: keyPath, want: []string{"reading PANOS_CLIENT_CERT"}},
+		{name: "key content pasted as the path", cert: certPath, key: readFile(keyPath), want: []string{"reading PANOS_CLIENT_KEY"}},
+		{name: "key does not match cert", cert: certPath, key: otherKeyPath, want: []string{"PANOS_CLIENT_CERT and PANOS_CLIENT_KEY"}},
+		{name: "encrypted PKCS#8 key", cert: certPath, key: pkcs8Encrypted, want: []string{"PANOS_CLIENT_KEY", "encrypted"}},
+		{name: "encrypted legacy PEM key", cert: certPath, key: legacyEncrypted, want: []string{"PANOS_CLIENT_KEY", "encrypted"}},
+		{name: "encrypted key after a certificate block", cert: certPath, key: certThenEncrypted,
+			want: []string{"PANOS_CLIENT_KEY", "encrypted"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			// An empty value reads the same as an unset one: LoadConfig trims it.
+			setEnv(t, map[string]string{
+				"PANOS_HOST": "fw", "PANOS_API_KEY": "k", "PANOS_CLIENT_CERT": tc.cert, "PANOS_CLIENT_KEY": tc.key,
+			})
+			_, err := LoadConfig()
+			if err == nil {
+				t.Fatal("LoadConfig succeeded, want an error")
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("error = %q, want it to contain %q", err, w)
+				}
+			}
+			if slices.ContainsFunc(keyLines, func(line string) bool { return strings.Contains(err.Error(), line) }) {
+				t.Errorf("error echoes key material: %q", err)
+			}
+		})
+	}
+}
+
+// TestLoadConfigAcceptsClientCert pins that a valid pair loads, that both paths
+// are stored trimmed, and that the pair is independent of PANOS_SKIP_VERIFY
+// (unlike PANOS_CA_CERT, issue #156).
+func TestLoadConfigAcceptsClientCert(t *testing.T) {
+	certPath, keyPath, _ := writeTestClientCert(t)
+	setEnv(t, map[string]string{
+		"PANOS_HOST": "fw", "PANOS_API_KEY": "k", "PANOS_SKIP_VERIFY": "true",
+		"PANOS_CLIENT_CERT": "  " + certPath + "  ", "PANOS_CLIENT_KEY": "  " + keyPath + "  ",
+	})
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.ClientCert != certPath || cfg.ClientKey != keyPath {
+		t.Fatalf("ClientCert, ClientKey = %q, %q, want trimmed %q, %q", cfg.ClientCert, cfg.ClientKey, certPath, keyPath)
+	}
 }

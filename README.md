@@ -54,6 +54,8 @@ Configuration comes from environment variables. `PANOS_HOST` is required, along 
 | `PANOS_PASSWORD` | (empty) | Password for `PANOS_USERNAME`. |
 | `PANOS_SKIP_VERIFY` | `false` | Disable TLS certificate verification. This exposes the management session to interception; prefer `PANOS_CA_CERT`. `PANOS_SKIP_VERIFY_CERTIFICATE` (pango's own name) is accepted as a fallback; `PANOS_SKIP_VERIFY` wins when both are set. |
 | `PANOS_CA_CERT` | (empty) | Path to a PEM-encoded CA certificate for the firewall. Validated at startup: an unreadable file, or one with no PEM certificate, is a startup error. Mutually exclusive with `PANOS_SKIP_VERIFY=true`. |
+| `PANOS_CLIENT_CERT` | (empty) | Path to a PEM client certificate the server presents to the device for mutual TLS, for a firewall or Panorama whose admin authentication uses a certificate profile. Leaf first, followed by any intermediate CA certificates, so the chain reaches a CA the device's certificate profile lists. Requires `PANOS_CLIENT_KEY`; setting only one is a startup error. Validated at startup. Used in addition to `PANOS_API_KEY` or the username and password, and independent of `PANOS_SKIP_VERIFY` and `PANOS_CA_CERT`. |
+| `PANOS_CLIENT_KEY` | (empty) | Path to the unencrypted PEM private key for `PANOS_CLIENT_CERT` (PKCS#8, PKCS#1 or SEC1). An encrypted key, or one that does not match the certificate, is a startup error. It may be the same file as `PANOS_CLIENT_CERT` when that file holds both. |
 | `PANOS_ALLOW_WRITES` | `false` | Set to a true value (`true`, `1`, `t`) to register write tools. Unset, empty, or false keeps the server read-only. A non-boolean value is a startup error. Replaces `PANOS_READ_ONLY`, which is now rejected at startup. |
 | `PANOS_JOB_WAIT` | `120` | Maximum seconds a commit, push, or log query waits for its job. Integer, 1 to 86400. |
 | `PANOS_REQUEST_TIMEOUT` | `300` | Maximum seconds one request to the device may take, from connecting to reading the last byte of the response. A device that does not answer in time fails that tool call with an error naming this variable; a write that timed out may still have been applied, so check before retrying. Job waits poll with short requests, so each poll is bounded by this too. Integer, 1 to 86400. |
@@ -62,6 +64,17 @@ Configuration comes from environment variables. `PANOS_HOST` is required, along 
 | `MCP_HTTP_PORT` | `8080` | Port for the `http` transport. |
 | `MCP_HTTP_TOKEN` | (empty) | Bearer token for the `http` transport. When set, every request to `/mcp` must send `Authorization: Bearer <token>`; requests without it get 401. Required when `MCP_HTTP_HOST` is not a loopback address. Must be at least 32 characters on the `http` transport, for example the output of `openssl rand -hex 32`; a shorter token is a startup error. |
 | `PANOS_LOG_LEVEL` | `info` | One of `debug`, `info`, `warn`, `error` (case-insensitive). An unrecognized value is a startup error. Renamed from `LOG_LEVEL`, which is no longer read, so an unrelated `LOG_LEVEL` inherited from the MCP client cannot change this server's verbosity. |
+
+A client certificate exported as a PFX (PKCS#12) file converts to the PEM files these two variables expect with OpenSSL:
+
+```sh
+openssl pkcs12 -in client.pfx -clcerts -nokeys -out client.pem
+openssl pkcs12 -in client.pfx -cacerts -nokeys >> client.pem
+openssl pkcs12 -in client.pfx -nocerts -nodes -out client.key
+chmod 600 client.key
+```
+
+If OpenSSL 3 or later fails with an `unsupported` error naming `RC2-40-CBC` (PFX files from older exporters), add `-legacy` to each command.
 
 The `http` transport serves the MCP endpoint at `/mcp` (point clients at `http://host:port/mcp`) and answers unauthenticated liveness probes at `/health`, which returns `{"status":"ok"}` (the server version is in the MCP initialize handshake). Requests to `/mcp` rejected for a missing or wrong token are logged at warn with the method, path, and remote address. A session with no client request for 8 hours is closed and the client must initialize a new one; an open event stream alone does not keep a session alive. Cross-site browser requests are refused regardless of the token.
 

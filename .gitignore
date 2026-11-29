@@ -16,9 +16,10 @@ PLANNING.md
 dist/
 .task/
 
-# Local credentials and TLS material. PANOS_CA_CERT invites a certificate to be
-# placed near the project, and this repository is public, so the whole family is
-# excluded rather than the single .env filename.
+# Local credentials and TLS material. PANOS_CA_CERT, PANOS_CLIENT_CERT and
+# PANOS_CLIENT_KEY invite certificates and keys to be placed near the project,
+# and this repository is public, so the whole family is excluded rather than the
+# single .env filename.
 .env
 .env.*
 !.env.example
