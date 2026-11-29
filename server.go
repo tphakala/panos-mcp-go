@@ -49,10 +49,11 @@ const (
 var shutdownTimeout = 15 * time.Second
 
 // buildPangoClient constructs the pango client from config. TLS verification
-// stays on unless PANOS_SKIP_VERIFY is set; PANOS_CA_CERT loads a private CA. A
-// transport is always supplied (see newPangoTransport), so pango's own default
-// (client.go:287-294 @ efa4357) is never used and SkipVerifyCertificate is
-// informational; the transport carries the TLS policy and the per-request
+// stays on unless PANOS_SKIP_VERIFY is set; PANOS_CA_CERT loads a private CA, and
+// PANOS_CLIENT_CERT with PANOS_CLIENT_KEY loads a client certificate for mutual
+// TLS. A transport is always supplied (see newPangoTransport), so pango's own
+// default (client.go:287-294 @ efa4357) is never used and SkipVerifyCertificate
+// is informational; the transport carries the TLS policy and the per-request
 // deadline.
 func buildPangoClient(cfg *Config) (*pango.Client, error) {
 	c := &pango.Client{
@@ -80,10 +81,16 @@ func buildPangoClient(cfg *Config) (*pango.Client, error) {
 			return nil, err
 		}
 	}
+	// Unconditional, unlike the CA: loadClientCert rejects a half pair, which must
+	// fail here too for a Config that did not come from LoadConfig.
+	certs, err := loadClientCert(cfg.ClientCert, cfg.ClientKey)
+	if err != nil {
+		return nil, err
+	}
 	// The transport's InsecureSkipVerify mirrors cfg.SkipVerify even though
 	// LoadConfig rejects skip-verify together with a CA cert, so this stays correct
 	// if that guard ever changes (issue #8).
-	if c.Transport, err = newPangoTransport(cfg, pool); err != nil {
+	if c.Transport, err = newPangoTransport(cfg, pool, certs); err != nil {
 		return nil, err
 	}
 	if err = c.Setup(); err != nil {

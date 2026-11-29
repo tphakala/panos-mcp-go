@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"log/slog"
 	"maps"
 	"net"
@@ -51,6 +52,9 @@ func TestBuildPangoClientDefaults(t *testing.T) {
 	}
 	if c.Transport.TLSClientConfig.RootCAs != nil {
 		t.Error("RootCAs must be nil without PANOS_CA_CERT")
+	}
+	if c.Transport.TLSClientConfig.Certificates != nil {
+		t.Error("Certificates must be nil without PANOS_CLIENT_CERT and PANOS_CLIENT_KEY")
 	}
 }
 
@@ -1265,6 +1269,60 @@ func TestBuildPangoClientTLSPolicy(t *testing.T) {
 		}
 		if err := c.RetrieveSystemInfo(t.Context()); err != nil {
 			t.Errorf("RetrieveSystemInfo with skip-verify: %v", err)
+		}
+	})
+}
+
+// TestBuildPangoClientClientCert pins, through a real handshake against a server
+// that requires a client certificate, that the transport that dials presents
+// PANOS_CLIENT_CERT, that without it the device refuses the connection before any
+// API request, and that a half pair fails closed in buildPangoClient itself
+// (issue #156).
+func TestBuildPangoClientClientCert(t *testing.T) {
+	certPath, keyPath, caPool := writeTestClientCert(t)
+	mtlsServer := func(t *testing.T) (*httptest.Server, *panFake) {
+		t.Helper()
+		fake := &panFake{}
+		ts := httptest.NewUnstartedServer(fake.handler())
+		ts.TLS = &tls.Config{MinVersion: tls.VersionTLS12, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: caPool}
+		ts.Config.ErrorLog = log.New(io.Discard, "", 0)
+		ts.StartTLS()
+		t.Cleanup(ts.Close)
+		return ts, fake
+	}
+
+	t.Run("presents the configured certificate", func(t *testing.T) {
+		ts, _ := mtlsServer(t)
+		cfg := configFor(t, ts)
+		cfg.SkipVerify, cfg.CACert = false, writeServerCertPEM(t, ts)
+		cfg.ClientCert, cfg.ClientKey = certPath, keyPath
+		c, err := buildPangoClient(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.RetrieveSystemInfo(t.Context()); err != nil {
+			t.Errorf("RetrieveSystemInfo with a client certificate: %v", err)
+		}
+	})
+	t.Run("without a certificate the device refuses the handshake", func(t *testing.T) {
+		ts, fake := mtlsServer(t)
+		cfg := configFor(t, ts)
+		cfg.SkipVerify, cfg.CACert = false, writeServerCertPEM(t, ts)
+		c, err := buildPangoClient(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.RetrieveSystemInfo(t.Context()); err == nil {
+			t.Error("RetrieveSystemInfo succeeded without a client certificate, want an error")
+		}
+		if fake.sawSystemInfo() {
+			t.Error("the server saw the request: it must be refused at the TLS layer")
+		}
+	})
+	t.Run("a half pair fails closed", func(t *testing.T) {
+		_, err := buildPangoClient(&Config{Host: "fw", APIKey: "k", ClientCert: certPath})
+		if err == nil || !strings.Contains(err.Error(), "PANOS_CLIENT_KEY is not") {
+			t.Fatalf("error = %v, want the half-pair error naming PANOS_CLIENT_KEY", err)
 		}
 	})
 }

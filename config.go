@@ -1,9 +1,12 @@
 package main
 
 import (
+	"crypto/tls"
 	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"os"
@@ -60,8 +63,14 @@ type Config struct {
 	// report which variable disabled TLS verification. Empty when neither is set.
 	SkipVerifySource string
 	CACert           string
-	ReadOnly         bool
-	JobWait          time.Duration
+	// ClientCert and ClientKey are the paths to the PEM client certificate (leaf
+	// first, optional chain) and its unencrypted private key, presented to the
+	// device for mutual TLS (PANOS_CLIENT_CERT, PANOS_CLIENT_KEY). Paths only, never
+	// key material.
+	ClientCert string
+	ClientKey  string
+	ReadOnly   bool
+	JobWait    time.Duration
 	// RequestTimeout bounds one request to the device, connect to last response
 	// byte (PANOS_REQUEST_TIMEOUT).
 	RequestTimeout time.Duration
@@ -93,6 +102,8 @@ func (c Config) LogValue() slog.Value {
 		slog.Bool("password_set", c.Password != ""),
 		slog.Bool("skip_verify", c.SkipVerify),
 		slog.String("ca_cert", c.CACert),
+		slog.String("client_cert", c.ClientCert),
+		slog.String("client_key", c.ClientKey),
 		slog.Bool("read_only", c.ReadOnly),
 		slog.Duration("job_wait", c.JobWait),
 		slog.Duration("request_timeout", c.RequestTimeout),
@@ -126,13 +137,15 @@ func LoadConfig() (Config, error) {
 	// because it is the name pango itself reads (issue #4).
 	host, _ := envFirst("PANOS_HOST", "PANOS_HOSTNAME")
 	cfg := Config{
-		Host:      host,
-		APIKey:    strings.TrimSpace(os.Getenv("PANOS_API_KEY")),
-		Username:  strings.TrimSpace(os.Getenv("PANOS_USERNAME")),
-		Password:  os.Getenv("PANOS_PASSWORD"),
-		CACert:    strings.TrimSpace(os.Getenv("PANOS_CA_CERT")),
-		HTTPHost:  envOr("MCP_HTTP_HOST", defaultHTTPHost),
-		HTTPToken: strings.TrimSpace(os.Getenv("MCP_HTTP_TOKEN")),
+		Host:       host,
+		APIKey:     strings.TrimSpace(os.Getenv("PANOS_API_KEY")),
+		Username:   strings.TrimSpace(os.Getenv("PANOS_USERNAME")),
+		Password:   os.Getenv("PANOS_PASSWORD"),
+		CACert:     strings.TrimSpace(os.Getenv("PANOS_CA_CERT")),
+		ClientCert: strings.TrimSpace(os.Getenv("PANOS_CLIENT_CERT")),
+		ClientKey:  strings.TrimSpace(os.Getenv("PANOS_CLIENT_KEY")),
+		HTTPHost:   envOr("MCP_HTTP_HOST", defaultHTTPHost),
+		HTTPToken:  strings.TrimSpace(os.Getenv("MCP_HTTP_TOKEN")),
 		// ReadOnly defaults to true so writes are opt-in (issue #3). The assignment
 		// below overwrites it in the normal path; keeping the safe value here means
 		// that if that assignment is ever removed, the server fails closed
@@ -341,9 +354,11 @@ func readOnlyFromEnv() (bool, error) {
 
 // validateTLSAndAuth enforces the cross-field invariants that a per-field parse
 // cannot: PANOS_SKIP_VERIFY and PANOS_CA_CERT are mutually exclusive, a CA bundle
-// must be readable and hold a certificate, an http transport bound to a
-// non-loopback interface requires MCP_HTTP_TOKEN, and on the http transport a
-// token must be at least minHTTPTokenLen characters.
+// must be readable and hold a certificate, PANOS_CLIENT_CERT and PANOS_CLIENT_KEY
+// are set both or neither and must load as a matching pair with an unencrypted
+// key, an http transport bound to a non-loopback interface requires
+// MCP_HTTP_TOKEN, and on the http transport a token must be at least
+// minHTTPTokenLen characters.
 func validateTLSAndAuth(cfg *Config) error {
 	// A CA bundle is pointless when verification is disabled, and pango cannot
 	// honour both at once, so silently ignoring one would hide an operator mistake
@@ -360,6 +375,10 @@ func validateTLSAndAuth(cfg *Config) error {
 		if _, err := loadCACertPool(cfg.CACert); err != nil {
 			return err
 		}
+	}
+	// Same contract for the client certificate; buildPangoClient reloads it.
+	if _, err := loadClientCert(cfg.ClientCert, cfg.ClientKey); err != nil {
+		return err
 	}
 	// The http transport exposes tools that read and modify firewall policy, so a
 	// non-loopback bind without a token must not start (issue #5). Fail closed; a
@@ -406,6 +425,61 @@ func loadCACertPool(path string) (*x509.CertPool, error) {
 		return nil, fmt.Errorf("no certificates parsed from PANOS_CA_CERT file %s", path)
 	}
 	return pool, nil
+}
+
+// loadClientCert loads the mutual TLS client certificate from the PEM files at
+// certPath (leaf first, optional chain) and keyPath (unencrypted key). It returns
+// nil when both paths are empty and an error when only one is set, so a half
+// pair fails closed for every caller. Errors name the variable to fix and never
+// carry file contents.
+func loadClientCert(certPath, keyPath string) ([]tls.Certificate, error) {
+	switch {
+	case certPath == "" && keyPath == "":
+		return nil, nil
+	case keyPath == "":
+		return nil, errors.New("PANOS_CLIENT_CERT is set but PANOS_CLIENT_KEY is not: set both or neither")
+	case certPath == "":
+		return nil, errors.New("PANOS_CLIENT_KEY is set but PANOS_CLIENT_CERT is not: set both or neither")
+	}
+	certPEM, err := os.ReadFile(certPath) //nolint:gosec // G304: the client certificate path is an explicit operator-supplied config value (PANOS_CLIENT_CERT), read once at startup
+	if err != nil {
+		return nil, fmt.Errorf("reading PANOS_CLIENT_CERT: %w", err)
+	}
+	keyPEM, err := os.ReadFile(keyPath) //nolint:gosec // G304: the client key path is an explicit operator-supplied config value (PANOS_CLIENT_KEY), read once at startup
+	if err != nil {
+		// Drop the path: a key pasted into the variable instead of a path would
+		// otherwise be echoed into the startup error log.
+		if pe, ok := errors.AsType[*fs.PathError](err); ok {
+			err = pe.Err
+		}
+		return nil, fmt.Errorf("reading PANOS_CLIENT_KEY: %w", err)
+	}
+	cert, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		if isEncryptedKeyPEM(keyPEM) {
+			return nil, errors.New("PANOS_CLIENT_KEY holds an encrypted private key, which the server cannot decrypt: " +
+				"convert it to an unencrypted PEM key")
+		}
+		return nil, fmt.Errorf("loading the client certificate from PANOS_CLIENT_CERT and PANOS_CLIENT_KEY: %w", err)
+	}
+	return []tls.Certificate{cert}, nil
+}
+
+// isEncryptedKeyPEM reports whether the first private key block in keyPEM, by
+// the rule crypto/tls uses to find the key (type "PRIVATE KEY" or ending in
+// " PRIVATE KEY"), is encrypted: a PKCS#8 "ENCRYPTED PRIVATE KEY" block, or a
+// legacy block with an ENCRYPTED Proc-Type header.
+func isEncryptedKeyPEM(keyPEM []byte) bool {
+	for {
+		var block *pem.Block
+		block, keyPEM = pem.Decode(keyPEM)
+		if block == nil {
+			return false
+		}
+		if block.Type == "PRIVATE KEY" || strings.HasSuffix(block.Type, " PRIVATE KEY") {
+			return block.Type == "ENCRYPTED PRIVATE KEY" || strings.Contains(block.Headers["Proc-Type"], "ENCRYPTED")
+		}
+	}
 }
 
 // levelEnv parses a slog level, returning def when the variable is unset or

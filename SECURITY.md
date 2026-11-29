@@ -53,9 +53,11 @@ full in the [README](README.md#safety-model):
 ## Handling credentials
 
 The PAN-OS API key and any private CA material are supplied through environment
-variables (`PANOS_API_KEY`, `PANOS_CA_CERT`, and related), never through
-committed files. The repository's `.gitignore` excludes `.env` files and common
-key and certificate extensions so credentials are not committed by accident, but
-that is a backstop, not a guarantee: keep secrets out of the repository and out
-of shell history, and scope the API user's Admin Role profile to only the XML API
+variables (`PANOS_API_KEY`, `PANOS_CA_CERT`, `PANOS_CLIENT_KEY`, and related),
+never through committed files. The client private key file named by
+`PANOS_CLIENT_KEY` should be readable only by the account that runs the server.
+The repository's `.gitignore` excludes `.env` files and common key and
+certificate extensions so credentials are not committed by accident, but that is
+a backstop, not a guarantee: keep secrets out of the repository and out of shell
+history, and scope the API user's Admin Role profile to only the XML API
 permissions the tools you use actually require (see the README).
