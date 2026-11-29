@@ -914,6 +914,7 @@ func TestLoadConfigValidatesClientCert(t *testing.T) {
 		{name: "key without cert", key: keyPath, want: []string{"PANOS_CLIENT_CERT is not"}},
 		{name: "unreadable cert", cert: "/nonexistent/client.pem", key: keyPath, want: []string{"reading PANOS_CLIENT_CERT"}},
 		{name: "unreadable key", cert: certPath, key: "/nonexistent/client.key", want: []string{"reading PANOS_CLIENT_KEY"}},
+		{name: "key content pasted as the cert path", cert: readFile(keyPath), key: keyPath, want: []string{"reading PANOS_CLIENT_CERT"}},
 		{name: "key content pasted as the path", cert: certPath, key: readFile(keyPath), want: []string{"reading PANOS_CLIENT_KEY"}},
 		{name: "key does not match cert", cert: certPath, key: otherKeyPath, want: []string{"PANOS_CLIENT_CERT and PANOS_CLIENT_KEY"}},
 		{name: "encrypted PKCS#8 key", cert: certPath, key: pkcs8Encrypted, want: []string{"PANOS_CLIENT_KEY", "encrypted"}},

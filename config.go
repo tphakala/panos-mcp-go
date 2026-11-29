@@ -430,8 +430,8 @@ func loadCACertPool(path string) (*x509.CertPool, error) {
 // loadClientCert loads the mutual TLS client certificate from the PEM files at
 // certPath (leaf first, optional chain) and keyPath (unencrypted key). It returns
 // nil when both paths are empty and an error when only one is set, so a half
-// pair fails closed for every caller. Errors name the variable to fix and never
-// carry file contents.
+// pair fails closed for every caller. Errors name the variable to fix and carry
+// neither file contents nor the configured paths.
 func loadClientCert(certPath, keyPath string) ([]tls.Certificate, error) {
 	switch {
 	case certPath == "" && keyPath == "":
@@ -441,14 +441,18 @@ func loadClientCert(certPath, keyPath string) ([]tls.Certificate, error) {
 	case certPath == "":
 		return nil, errors.New("PANOS_CLIENT_KEY is set but PANOS_CLIENT_CERT is not: set both or neither")
 	}
+	// Both read errors drop the path: a PEM pasted into either variable instead of
+	// a path (a key, or a combined certificate and key) would otherwise be echoed
+	// into the startup error log.
 	certPEM, err := os.ReadFile(certPath) //nolint:gosec // G304: the client certificate path is an explicit operator-supplied config value (PANOS_CLIENT_CERT), read once at startup
 	if err != nil {
+		if pe, ok := errors.AsType[*fs.PathError](err); ok {
+			err = pe.Err
+		}
 		return nil, fmt.Errorf("reading PANOS_CLIENT_CERT: %w", err)
 	}
 	keyPEM, err := os.ReadFile(keyPath) //nolint:gosec // G304: the client key path is an explicit operator-supplied config value (PANOS_CLIENT_KEY), read once at startup
 	if err != nil {
-		// Drop the path: a key pasted into the variable instead of a path would
-		// otherwise be echoed into the startup error log.
 		if pe, ok := errors.AsType[*fs.PathError](err); ok {
 			err = pe.Err
 		}
