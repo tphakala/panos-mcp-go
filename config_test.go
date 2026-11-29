@@ -899,6 +899,12 @@ func TestLoadConfigValidatesClientCert(t *testing.T) {
 		Headers: map[string]string{"Proc-Type": "4,ENCRYPTED", "DEK-Info": "AES-128-CBC,00112233445566778899AABBCCDDEEFF"},
 		Bytes:   payload,
 	})
+	// A combined file whose key block follows a certificate block.
+	certThenEncrypted := filepath.Join(t.TempDir(), "combined.pem")
+	combined := readFile(certPath) + string(pem.EncodeToMemory(&pem.Block{Type: "ENCRYPTED PRIVATE KEY", Bytes: payload}))
+	if err := os.WriteFile(certThenEncrypted, []byte(combined), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	// The first base64 line of each key file: material no error may echo.
 	keyFiles := []string{keyPath, otherKeyPath, pkcs8Encrypted, legacyEncrypted}
 	keyLines := make([]string, 0, len(keyFiles))
@@ -919,6 +925,8 @@ func TestLoadConfigValidatesClientCert(t *testing.T) {
 		{name: "key does not match cert", cert: certPath, key: otherKeyPath, want: []string{"PANOS_CLIENT_CERT and PANOS_CLIENT_KEY"}},
 		{name: "encrypted PKCS#8 key", cert: certPath, key: pkcs8Encrypted, want: []string{"PANOS_CLIENT_KEY", "encrypted"}},
 		{name: "encrypted legacy PEM key", cert: certPath, key: legacyEncrypted, want: []string{"PANOS_CLIENT_KEY", "encrypted"}},
+		{name: "encrypted key after a certificate block", cert: certPath, key: certThenEncrypted,
+			want: []string{"PANOS_CLIENT_KEY", "encrypted"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
