@@ -25,7 +25,7 @@ const commitJobBody = `<response status="success" code="19"><result>` +
 	`<msg><line>Commit job enqueued with jobid 42</line></msg><job>42</job></result></response>`
 
 // pango's WaitForJob ends its poll loop on progress == 100, not on status FIN
-// (pango client.go:906 @ efa4357), so the three job-status bodies below must
+// (pango client.go:906 @ 98917c8), so the three job-status bodies below must
 // carry progress 100 when finished (jobFinBody, jobFailBody) and stay below it
 // while still running (jobRunningBody).
 const jobFinBody = `<response status="success"><result><job><id>42</id>` +
@@ -168,7 +168,7 @@ func TestCommitErrorSurfaces(t *testing.T) {
 // TestCommitActionByPlatform pins the IsPanorama branch by type. A wire-level
 // assertion cannot pin it: with only Description set, FirewallCommit and
 // PanoramaCommit marshal to identical XML (pango commit/firewall.go:63,
-// commit/panorama.go:75 @ efa4357).
+// commit/panorama.go:75 @ 98917c8).
 func TestCommitActionByPlatform(t *testing.T) {
 	pc, ok := commitAction(true, "d1").(commit.PanoramaCommit)
 	if !ok {

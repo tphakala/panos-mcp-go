@@ -444,7 +444,7 @@ func TestDeviceVsysOnPanoramaRejectedThroughTool(t *testing.T) {
 //
 // The usual "add the constructor and watch it go green" sabotage does not compile
 // here: device/localdb/user and device/profiles/mfa carry no PanoramaLocation type
-// at pango v0.10.3-0.20260731153743, which is the very reason these two are on the
+// at pango v0.10.3-0.20261019143115, which is the very reason these two are on the
 // list. Sabotage instead by deleting the "p.panorama == nil" guard from
 // resolvePanoramaDeviceScope: both subchecks then panic on the nil func rather
 // than returning the error.

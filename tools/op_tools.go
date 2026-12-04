@@ -48,9 +48,9 @@ func portInRange(p int) bool {
 // bodyclose suppression for an op Communicate call lives here (the StartJob
 // calls in device_tools.go and waitLogJob in log_tools.go carry their own):
 // pango's sendRequest already drained and closed the response body
-// (client.go:1230 @ efa4357).
+// (client.go:1230 @ 98917c8).
 func communicateOp(ctx context.Context, d *Deps, tool string, cmd *xmlapi.Op, resp any) (res *mcp.CallToolResult, anyVal any, ok bool) {
-	//nolint:bodyclose // pango's sendRequest already drained and closed the response body (client.go:1230 @ efa4357).
+	//nolint:bodyclose // pango's sendRequest already drained and closed the response body (client.go:1230 @ 98917c8).
 	if _, _, err := d.Client.Communicate(ctx, cmd, false, resp); err != nil {
 		d.Logger.Error("failed: "+tool, "error", err)
 		r, v := errorResult("failed: %s: %v", tool, err)

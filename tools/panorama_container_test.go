@@ -1,6 +1,8 @@
 package tools
 
 import (
+	"encoding/xml"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -322,4 +324,59 @@ func TestDeviceGroupUpdateRedactsAuthCodeOnError(t *testing.T) {
 		"authorization_code": fixture,
 	}})
 	assertRedactsSecret(t, res, err, fixture)
+}
+
+// TestDeviceGroupUpdateKeepsDeviceVsys pins that panos_device_group_update
+// writes each member device back with its stored vsys entries, and that a
+// device with no vsys gains none. Sabotage: go get
+// github.com/PaloAltoNetworks/pango@efa43570c367; this test turns red.
+func TestDeviceGroupUpdateKeepsDeviceVsys(t *testing.T) {
+	const stored = `<response status="success"><result><entry name="dg1">` +
+		`<description>old</description><devices>` +
+		`<entry name="007951000000001"><vsys><entry name="vsys1"/><entry name="vsys2"/></vsys></entry>` +
+		`<entry name="007951000000002"/>` +
+		`</devices></entry></result></response>`
+	d, f := newTestDeps(t, "Panorama",
+		fakeRoute{Match: configAction("get"), Body: stored},
+		fakeRoute{Match: configAction("multi-config"), Body: configSuccessBody},
+	)
+	srv := mcp.NewServer(&mcp.Implementation{Name: "t", Version: "0"}, nil)
+	RegisterDeviceGroupWriteTools(srv, d)
+	cs := connectInMemory(t, srv)
+	// Change a field so the update has something to write; the check below reads
+	// that write.
+	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "panos_device_group_update", Arguments: map[string]any{
+		"name":        "dg1",
+		"description": "new",
+	}})
+	if err != nil {
+		t.Fatalf("CallTool: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("update failed: %s", textContent(t, res))
+	}
+
+	var written struct {
+		Devices []struct {
+			Name string `xml:"name,attr"`
+			Vsys []struct {
+				Name string `xml:"name,attr"`
+			} `xml:"vsys>entry"`
+		} `xml:"edit>entry>devices>entry"`
+	}
+	if err := xml.Unmarshal([]byte(multiConfigElement(t, f)), &written); err != nil {
+		t.Fatalf("decoding the written element: %v", err)
+	}
+	got := map[string][]string{}
+	for _, dev := range written.Devices {
+		vsys := make([]string, 0, len(dev.Vsys))
+		for _, v := range dev.Vsys {
+			vsys = append(vsys, v.Name)
+		}
+		got[dev.Name] = vsys
+	}
+	want := map[string][]string{"007951000000001": {"vsys1", "vsys2"}, "007951000000002": {}}
+	if !maps.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("devices written = %v, want %v", got, want)
+	}
 }

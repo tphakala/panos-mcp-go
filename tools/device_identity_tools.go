@@ -23,7 +23,7 @@ func newLocalUserService(d *Deps) nameFixAdapter[localdb.Location, localdb.Entry
 
 // localUserParts leaves panorama nil: pango models no Panorama location for
 // this package (device/localdb/user/location.go declares no Panorama field and
-// carries no PanoramaLocation type at v0.10.3-0.20260731153743), so a panorama
+// carries no PanoramaLocation type at v0.10.3-0.20261019143115), so a panorama
 // request is rejected rather than silently retargeted.
 func localUserParts() deviceScopeParts[localdb.Location] {
 	return deviceScopeParts[localdb.Location]{
@@ -292,7 +292,7 @@ func newMfaProfileService(d *Deps) nameFixAdapter[mfa.Location, mfa.Entry] {
 
 // mfaProfileParts leaves panorama nil: pango models no Panorama location for
 // this package (device/profiles/mfa/location.go declares no Panorama field and
-// carries no PanoramaLocation type at v0.10.3-0.20260731153743), so a panorama
+// carries no PanoramaLocation type at v0.10.3-0.20261019143115), so a panorama
 // request is rejected rather than silently retargeted.
 func mfaProfileParts() deviceScopeParts[mfa.Location] {
 	return deviceScopeParts[mfa.Location]{

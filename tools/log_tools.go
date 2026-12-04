@@ -67,7 +67,7 @@ type LogQueryInput struct {
 // enums and numeric bounds that struct tags cannot express (jsonschema-go
 // v0.4.3 infer.go:329-337 sets only the description from a tag). It is stricter
 // than the handler for an explicit value: the SDK validates the raw arguments
-// against it before the handler runs (go-sdk v1.8.0 mcp/server.go:402-407), so
+// against it before the handler runs (go-sdk v1.9.0 mcp/server.go:425-430), so
 // an explicit "nlogs": 0 is rejected while an omitted nlogs gets the default.
 func logQueryInputSchema() *jsonschema.Schema {
 	s, err := jsonschema.For[LogQueryInput](nil)
@@ -299,7 +299,7 @@ func waitLogJob(ctx context.Context, d *Deps, id uint) (body []byte, fin bool, e
 	interval := min(logPollInterval, d.JobWait/pollsPerBudget)
 	for {
 		var job util.BasicJob
-		//nolint:bodyclose // pango's sendRequest already drained and closed the response body (client.go:1230 @ efa4357).
+		//nolint:bodyclose // pango's sendRequest already drained and closed the response body (client.go:1230 @ 98917c8).
 		body, _, err = d.Client.Communicate(ctx, cmd, false, &job)
 		if err != nil {
 			return nil, false, err
@@ -329,7 +329,7 @@ func waitLogJob(ctx context.Context, d *Deps, id uint) (body []byte, fin bool, e
 // the job.
 func runLogJob(ctx context.Context, d *Deps, in *LogQueryInput, nlogs int) (body []byte, id uint, err error) {
 	// pango's sendRequest drains and closes the response body before it
-	// returns (client.go:1230 @ efa4357), so there is nothing to close.
+	// returns (client.go:1230 @ 98917c8), so there is nothing to close.
 	id, _, _, err = d.Client.StartJob(ctx, &xmlapi.Log{ //nolint:bodyclose // pango already closed the body (client.go:1230)
 		LogType:   in.LogType,
 		Query:     in.Query,
@@ -358,7 +358,7 @@ func runLogJob(ctx context.Context, d *Deps, in *LogQueryInput, nlogs int) (body
 func finishLogJob(ctx context.Context, d *Deps, id uint) {
 	fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), logFinishTimeout)
 	defer cancel()
-	//nolint:bodyclose // pango's sendRequest already drained and closed the response body (client.go:1230 @ efa4357).
+	//nolint:bodyclose // pango's sendRequest already drained and closed the response body (client.go:1230 @ 98917c8).
 	if _, _, err := d.Client.Communicate(fctx, &xmlapi.Log{Action: "finish", JobId: id}, false, nil); err != nil {
 		d.Logger.Warn("panos_log_query: finish log job", "job", id, "error", err)
 	}
@@ -480,7 +480,7 @@ func (d *Deps) tryLogSlot() (release func(), ok bool) {
 
 // logPageResult returns the page as compact JSON text plus the page itself as
 // structured content. The SDK keeps a non-nil Content and adds the structured
-// copy from the returned value (go-sdk v1.8.0 mcp/server.go:454-480), so both
+// copy from the returned value (go-sdk v1.9.0 mcp/server.go:479-505), so both
 // copies are the same compact bytes; jsonResult would indent the text copy.
 func logPageResult(page map[string]any) (res *mcp.CallToolResult, v any) {
 	b, err := json.Marshal(page)

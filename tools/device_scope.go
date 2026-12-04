@@ -13,7 +13,7 @@ import (
 // so a shared request is rejected. It is the single source of truth for that list.
 //
 // The reason is the same for all three: pango models no shared location at all.
-// In pango v0.10.3-0.20260731153743, device/profiles/snmptrap/location.go,
+// In pango v0.10.3-0.20261019143115, device/profiles/snmptrap/location.go,
 // device/profiles/email/location.go and device/authprofile/location.go declare no
 // Shared field and carry no SharedLocation type to build one from.
 //
@@ -42,7 +42,7 @@ const noSharedScopeProfiles = "snmp-trap, email and authentication profiles"
 // truth for that list.
 //
 // The reason is the same for both: pango models no Panorama location at all. In
-// pango v0.10.3-0.20260731153743, device/localdb/user/location.go and
+// pango v0.10.3-0.20261019143115, device/localdb/user/location.go and
 // device/profiles/mfa/location.go declare no Panorama field and carry no
 // PanoramaLocation type to build one from, while the other eight device-scoped
 // packages do. That is an upstream gap, not a decision taken here.

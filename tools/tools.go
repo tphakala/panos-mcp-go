@@ -36,10 +36,10 @@ type Deps struct {
 	// candidate config, and a lock held across its poll (up to JobWait) would
 	// stall every writer (log_tools.go).
 	//
-	// The lock is required, not precautionary: go-sdk v1.8.0 dispatches every
+	// The lock is required, not precautionary: go-sdk v1.9.0 dispatches every
 	// call except initialize asynchronously ((*ServerSession).handle calls
-	// jsonrpc2.Async at mcp/server.go:2004, and (*Connection).handleAsync runs
-	// each handler in its own goroutine at internal/jsonrpc2/conn.go:684), so
+	// jsonrpc2.Async at mcp/server.go:2295, and (*Connection).handleAsync runs
+	// each handler in its own goroutine at internal/jsonrpc2/conn.go:713), so
 	// handlers run concurrently even within one stdio session, and the streamable
 	// HTTP transport shares one *pango.Client across concurrent requests.
 	//
@@ -49,8 +49,8 @@ type Deps struct {
 	// path calls Versioning(), GetTarget() and Communicate()/sendRequest(), none
 	// of which write client fields; LoadPanosConfig and RetrievePlugins, the only
 	// post-startup writers of client state, are never called by this server.
-	// VERIFIED against pango v0.10.3-0.20260731153743-efa43570c367 client.go, read
-	// 2026-08-17. Revisit on any pango upgrade.
+	// VERIFIED against pango v0.10.3-0.20261019143115-98917c80781c client.go, read
+	// 2026-12-04. Revisit on any pango upgrade.
 	writeMu sync.RWMutex
 
 	// logQueries counts the panos_log_query calls that passed input validation and have not yet returned
