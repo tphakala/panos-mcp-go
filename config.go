@@ -126,7 +126,7 @@ func (c Config) String() string { return c.LogValue().String() }
 // are accepted as fallback aliases for PANOS_HOST and PANOS_SKIP_VERIFY, and the
 // log level is read from PANOS_LOG_LEVEL only (issue #4); these are the names
 // pango reads under Client.CheckEnvironment (pango
-// v0.10.3-0.20260731153743-efa43570c367, client.go:161,269,1141, read 2026-08-11).
+// v0.10.3-0.20261019143115-98917c80781c, client.go:161,269,1141, read 2026-12-04).
 func LoadConfig() (Config, error) {
 	// Trim the string inputs. A value like " " would otherwise satisfy a
 	// non-empty check and fail much later, at connection time, with a URL error
@@ -168,8 +168,8 @@ func LoadConfig() (Config, error) {
 	var err error
 	// An unset port stays 0. pango builds the API URL without a port component
 	// when Client.Port is 0, leaving net/http to apply the scheme default
-	// (pango v0.10.3-0.20260731153743-efa43570c367, client.go:308-312, read
-	// 2026-08-11). A value that IS set must be a usable port.
+	// (pango v0.10.3-0.20261019143115-98917c80781c, client.go:308-312, read
+	// 2026-12-04). A value that IS set must be a usable port.
 	if cfg.Port, err = portEnv("PANOS_PORT", 0); err != nil {
 		return Config{}, err
 	}

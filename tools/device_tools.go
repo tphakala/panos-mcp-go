@@ -67,12 +67,12 @@ func jobSummary(id uint, job *util.BasicJob) map[string]any {
 // context.DeadlineExceeded raised by wctx means we timed out. Testing
 // wctx.Err() instead would misreport a job FAIL or a network error that landed
 // in the same instant the deadline fired as "still running" (pango returns the
-// job-FAIL error as a plain fmt.Errorf, client.go:920-925 @ efa4357, and the
+// job-FAIL error as a plain fmt.Errorf, client.go:920-925 @ 98917c8, and the
 // per-poll context error straight from Communicate, client.go:884). The
 // parent-ctx guard keeps a caller whose own deadline or cancellation ended the
 // wait on the error path. The poll interval is clamped to JobWait because
 // pango's WaitForJob sleeps between polls without watching the context (pango
-// client.go:915-916 @ efa4357); an unclamped interval would overshoot a
+// client.go:915-916 @ 98917c8); an unclamped interval would overshoot a
 // shorter JobWait budget by up to a full interval.
 func waitJob(ctx context.Context, d *Deps, tool string, id uint) (res *mcp.CallToolResult, anyVal any) {
 	wctx, cancel := context.WithTimeout(ctx, d.JobWait)
@@ -104,7 +104,7 @@ func commitHandler(d *Deps) func(context.Context, *mcp.CallToolRequest, CommitIn
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in CommitInput) (*mcp.CallToolResult, any, error) {
 		defer d.LockWrites()()
 		// pango's sendRequest drains and closes the response body before it
-		// returns (pango client.go:1230 @ efa4357), and StartJob hands that same
+		// returns (pango client.go:1230 @ 98917c8), and StartJob hands that same
 		// response back, so its Body is already closed: nothing here to close.
 		id, _, _, err := d.Client.StartJob(ctx, &xmlapi.Commit{Command: commitAction(d.IsPanorama, in.Description)}) //nolint:bodyclose // pango already closed the body (client.go:1230)
 		if err != nil {
@@ -223,7 +223,7 @@ func validateHandler(d *Deps) func(context.Context, *mcp.CallToolRequest, struct
 	return func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
 		defer d.LockWrites()()
 		// ValidateConfig only enqueues the job; its sleep param is unused by
-		// pango (client.go:782 @ efa4357). The real wait happens in waitJob.
+		// pango (client.go:782 @ 98917c8). The real wait happens in waitJob.
 		id, err := d.Client.ValidateConfig(ctx, jobPollInterval)
 		if err != nil {
 			d.Logger.Error("failed: panos_validate", "error", err)

@@ -54,7 +54,7 @@ func deviceTransport(tc *tls.Config) (*http.Transport, error) {
 
 // newPangoTransport builds the transport handed to pango. pango's Client.Transport
 // is a *http.Transport and Setup wraps it in its own http.Client (pango client.go:61,
-// :287-297 @ efa4357), so a RoundTripper cannot be assigned to it directly. Instead
+// :287-297 @ 98917c8), so a RoundTripper cannot be assigned to it directly. Instead
 // the returned (outer) transport has deadlineTransport registered for "https" with
 // (*http.Transport).RegisterProtocol; net/http consults a registered protocol
 // before dialing (net/http transport.go:643-651, go1.27.4), and the HTTP/1-only
