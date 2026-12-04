@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"encoding/xml"
 	"slices"
 	"strings"
 	"testing"
@@ -322,4 +323,71 @@ func TestDeviceGroupUpdateRedactsAuthCodeOnError(t *testing.T) {
 		"authorization_code": fixture,
 	}})
 	assertRedactsSecret(t, res, err, fixture)
+}
+
+// TestDeviceGroupUpdateKeepsDeviceVsys pins that panos_device_group_update
+// writes each member device back with its vsys entries. PAN-OS stores them as
+// <devices><entry name="SERIAL"><vsys><entry name="vsys1"/></vsys></entry></devices>.
+// pango before 98917c80781c modeled a device's vsys as a member list, could not
+// read that shape, and wrote the device back with an empty <vsys>. The second
+// device has no vsys and must not gain one. Sabotage: go get
+// github.com/PaloAltoNetworks/pango@efa43570c367; this test turns red.
+func TestDeviceGroupUpdateKeepsDeviceVsys(t *testing.T) {
+	const stored = `<response status="success"><result><entry name="dg1">` +
+		`<description>old</description><devices>` +
+		`<entry name="007951000000001"><vsys><entry name="vsys1"/><entry name="vsys2"/></vsys></entry>` +
+		`<entry name="007951000000002"/>` +
+		`</devices></entry></result></response>`
+	d, f := newTestDeps(t, "Panorama",
+		fakeRoute{Match: configAction("get"), Body: stored},
+		fakeRoute{Match: configAction("multi-config"), Body: configSuccessBody},
+	)
+	srv := mcp.NewServer(&mcp.Implementation{Name: "t", Version: "0"}, nil)
+	RegisterDeviceGroupWriteTools(srv, d)
+	cs := connectInMemory(t, srv)
+	// The description differs from the stored one because pango skips the write
+	// when the overlaid entry matches what it read (devicegroup/service.go:169-171
+	// @ 98917c8).
+	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "panos_device_group_update", Arguments: map[string]any{
+		"name":        "dg1",
+		"description": "new",
+	}})
+	if err != nil {
+		t.Fatalf("CallTool: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("update failed: %s", textContent(t, res))
+	}
+
+	var written struct {
+		Edit struct {
+			Entry struct {
+				Description string `xml:"description"`
+				Devices     []struct {
+					Name string `xml:"name,attr"`
+					Vsys []struct {
+						Name string `xml:"name,attr"`
+					} `xml:"vsys>entry"`
+				} `xml:"devices>entry"`
+			} `xml:"entry"`
+		} `xml:"edit"`
+	}
+	if err := xml.Unmarshal([]byte(multiConfigElement(t, f)), &written); err != nil {
+		t.Fatalf("decoding the written element: %v", err)
+	}
+	if got := written.Edit.Entry.Description; got != "new" {
+		t.Fatalf("description written = %q, want %q", got, "new")
+	}
+	got := make([]string, 0, len(written.Edit.Entry.Devices))
+	for _, dev := range written.Edit.Entry.Devices {
+		vsys := make([]string, 0, len(dev.Vsys))
+		for _, v := range dev.Vsys {
+			vsys = append(vsys, v.Name)
+		}
+		got = append(got, dev.Name+":"+strings.Join(vsys, ","))
+	}
+	want := []string{"007951000000001:vsys1,vsys2", "007951000000002:"}
+	if !slices.Equal(got, want) {
+		t.Errorf("devices written = %q, want %q", got, want)
+	}
 }
