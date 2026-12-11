@@ -37,7 +37,7 @@ const (
 	// httpSessionTimeout closes an MCP session after this long without a client
 	// request. The SDK pauses the timer while a POST is being served, so a long
 	// commit is safe, but it tracks the HTTP POST rather than the handler, and an
-	// open GET event stream alone does not keep a session alive (go-sdk v1.9.0
+	// open GET event stream alone does not keep a session alive (go-sdk v1.9.1
 	// mcp/streamable.go:92-132). stdio has no sessions.
 	httpSessionTimeout = 8 * time.Hour
 )
@@ -188,7 +188,7 @@ func requireBearer(token string, logger *slog.Logger, next http.Handler) http.Ha
 // mux is wrapped in cross-origin protection (Go 1.25+), which blocks cross-site
 // browser requests via Sec-Fetch-Site while allowing non-browser clients (no
 // Sec-Fetch-Site) and same-origin requests; the go-sdk applies none by default in
-// v1.9.0 (StreamableHTTPOptions.CrossOriginProtection is left nil), so without
+// v1.9.1 (StreamableHTTPOptions.CrossOriginProtection is left nil), so without
 // this a browser page could drive /mcp on a tokenless loopback bind (issue #5).
 // MCP sessions with no client request for httpSessionTimeout are closed.
 func newHTTPHandler(cfg *Config, s *mcp.Server, logger *slog.Logger) http.Handler {
@@ -203,7 +203,9 @@ func newHTTPHandler(cfg *Config, s *mcp.Server, logger *slog.Logger) http.Handle
 	mux.Handle("/mcp", mcpHandler)
 	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+		if err := json.NewEncoder(w).Encode(map[string]string{"status": "ok"}); err != nil {
+			logger.Debug("health response not written", "error", err)
+		}
 	})
 	return http.NewCrossOriginProtection().Handler(mux)
 }
@@ -233,7 +235,7 @@ func serveHTTP(ctx context.Context, cfg *Config, s *mcp.Server, logger *slog.Log
 // port-0 listener and observe the real address. WriteTimeout is deliberately
 // unset (0): the streamable transport serves long-lived text/event-stream
 // responses and never overrides the server write deadline, so any non-zero
-// WriteTimeout would sever active streams (verified go-sdk v1.9.0
+// WriteTimeout would sever active streams (verified go-sdk v1.9.1
 // mcp/streamable.go). ReadTimeout and IdleTimeout still bound slow and idle
 // connections.
 func serveHTTPOnListener(ctx context.Context, ln net.Listener, cfg *Config, s *mcp.Server, logger *slog.Logger) error {

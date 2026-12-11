@@ -65,9 +65,9 @@ type LogQueryInput struct {
 
 // logQueryInputSchema builds the tool input schema: the inferred one plus the
 // enums and numeric bounds that struct tags cannot express (jsonschema-go
-// v0.4.3 infer.go:329-337 sets only the description from a tag). It is stricter
+// v0.4.4 infer.go:329-337 sets only the description from a tag). It is stricter
 // than the handler for an explicit value: the SDK validates the raw arguments
-// against it before the handler runs (go-sdk v1.9.0 mcp/server.go:425-430), so
+// against it before the handler runs (go-sdk v1.9.1 mcp/server.go:425-430), so
 // an explicit "nlogs": 0 is rejected while an omitted nlogs gets the default.
 func logQueryInputSchema() *jsonschema.Schema {
 	s, err := jsonschema.For[LogQueryInput](nil)
@@ -480,7 +480,7 @@ func (d *Deps) tryLogSlot() (release func(), ok bool) {
 
 // logPageResult returns the page as compact JSON text plus the page itself as
 // structured content. The SDK keeps a non-nil Content and adds the structured
-// copy from the returned value (go-sdk v1.9.0 mcp/server.go:479-505), so both
+// copy from the returned value (go-sdk v1.9.1 mcp/server.go:479-505), so both
 // copies are the same compact bytes; jsonResult would indent the text copy.
 func logPageResult(page map[string]any) (res *mcp.CallToolResult, v any) {
 	b, err := json.Marshal(page)

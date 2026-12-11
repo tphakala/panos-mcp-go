@@ -36,7 +36,7 @@ type Deps struct {
 	// candidate config, and a lock held across its poll (up to JobWait) would
 	// stall every writer (log_tools.go).
 	//
-	// The lock is required, not precautionary: go-sdk v1.9.0 dispatches every
+	// The lock is required, not precautionary: go-sdk v1.9.1 dispatches every
 	// call except initialize asynchronously ((*ServerSession).handle calls
 	// jsonrpc2.Async at mcp/server.go:2295, and (*Connection).handleAsync runs
 	// each handler in its own goroutine at internal/jsonrpc2/conn.go:713), so

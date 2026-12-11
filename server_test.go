@@ -409,6 +409,33 @@ func TestNewHTTPHandler(t *testing.T) {
 	})
 }
 
+// TestHealthLogsFailedWrite pins that a /health response the client never
+// receives is logged with its write error rather than dropped.
+func TestHealthLogsFailedWrite(t *testing.T) {
+	var (
+		mu   sync.Mutex
+		msgs []string
+		errs []string
+	)
+	capture := slog.New(captureHandler{mu: &mu, msgs: &msgs, hook: func(r slog.Record) {
+		r.Attrs(func(a slog.Attr) bool {
+			if a.Key == "error" {
+				errs = append(errs, a.Value.String())
+			}
+			return true
+		})
+	}})
+	h := newHTTPHandler(&Config{}, buildServer(testDeps()), capture)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", http.NoBody)
+	h.ServeHTTP(failingWriter{httptest.NewRecorder()}, req)
+	if !slices.Equal(msgs, []string{"health response not written"}) {
+		t.Fatalf("log messages = %q, want exactly the failed-write message", msgs)
+	}
+	if len(errs) != 1 || !strings.Contains(errs[0], errClientGone.Error()) {
+		t.Errorf("logged error = %q, want the write error", errs)
+	}
+}
+
 // TestNewHTTPHandlerLogsRejections pins that newHTTPHandler hands its logger to
 // requireBearer, so a rejected /mcp request is logged through it.
 func TestNewHTTPHandlerLogsRejections(t *testing.T) {
@@ -518,6 +545,14 @@ func TestServeHTTPBindError(t *testing.T) {
 // captureHandler is a minimal slog.Handler that records every message and runs
 // an optional per-record hook, so a test can observe a specific log line (for
 // example, snapshot state the instant the server announces it is serving).
+var errClientGone = errors.New("client went away")
+
+// failingWriter is a ResponseWriter whose body writes fail, as when the client
+// disconnects before the response is sent.
+type failingWriter struct{ *httptest.ResponseRecorder }
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errClientGone }
+
 type captureHandler struct {
 	mu   *sync.Mutex
 	msgs *[]string
