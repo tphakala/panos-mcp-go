@@ -349,6 +349,41 @@ func TestLogQueryInputValidation(t *testing.T) {
 	})
 }
 
+// TestLogQueryIntegerArgsInDecimalForm pins that integer arguments written as
+// exact decimals or in exponent form ("nlogs": 7.0, "skip": 4e0) decode into the
+// int fields through a real session. The arguments are raw JSON because
+// json.Marshal of a float64 7 writes "7", which would not exercise this path.
+func TestLogQueryIntegerArgsInDecimalForm(t *testing.T) {
+	for _, args := range []string{
+		`{"log_type":"url","nlogs":7.0,"skip":4.0}`,
+		`{"log_type":"url","nlogs":7e0,"skip":4e0}`,
+	} {
+		t.Run(args, func(t *testing.T) {
+			d, f := newTestDeps(t, "PA-VM", immediateLogRoutes()...)
+			srv := mcp.NewServer(&mcp.Implementation{Name: "t", Version: "0"}, nil)
+			RegisterOpTools(srv, d)
+			cs := connectInMemory(t, srv)
+			res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{
+				Name:      "panos_log_query",
+				Arguments: json.RawMessage(args),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.IsError {
+				t.Fatalf("decimal-form integers were rejected: %s", textContent(t, res))
+			}
+			submit := logRequests(f)[0]
+			if got := submit.Get("nlogs"); got != "7" {
+				t.Errorf("nlogs on the wire = %q, want 7", got)
+			}
+			if got := submit.Get("skip"); got != "4" {
+				t.Errorf("skip on the wire = %q, want 4", got)
+			}
+		})
+	}
+}
+
 func TestLogQueryDeviceErrors(t *testing.T) {
 	cases := []struct {
 		name      string
