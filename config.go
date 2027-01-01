@@ -418,6 +418,11 @@ func isLoopback(host string) bool {
 func loadCACertPool(path string) (*x509.CertPool, error) {
 	pemBytes, err := os.ReadFile(path) //nolint:gosec // G304: the CA path is an explicit operator-supplied config value (PANOS_CA_CERT), read once at startup
 	if err != nil {
+		// Drop the path: a PEM pasted here instead of a path (a combined certificate
+		// and key, say) would otherwise be echoed into the startup error log.
+		if pe, ok := errors.AsType[*fs.PathError](err); ok {
+			err = pe.Err
+		}
 		return nil, fmt.Errorf("reading PANOS_CA_CERT: %w", err)
 	}
 	pool := x509.NewCertPool()

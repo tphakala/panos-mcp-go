@@ -846,6 +846,22 @@ func TestLoadConfigValidatesCACert(t *testing.T) {
 			t.Fatalf("LoadConfig error = %v, want a PANOS_CA_CERT read error", err)
 		}
 	})
+	t.Run("PEM content pasted as the path", func(t *testing.T) {
+		_, keyPath, _ := writeTestClientCert(t)
+		keyPEM, err := os.ReadFile(keyPath) //nolint:gosec // G304: a temp file this test wrote
+		if err != nil {
+			t.Fatal(err)
+		}
+		setEnv(t, map[string]string{"PANOS_HOST": "fw", "PANOS_API_KEY": "k", "PANOS_CA_CERT": string(keyPEM)})
+		_, err = LoadConfig()
+		if err == nil || !strings.Contains(err.Error(), "reading PANOS_CA_CERT") {
+			t.Fatalf("LoadConfig error = %v, want a PANOS_CA_CERT read error", err)
+		}
+		// The first base64 line of the key: material no error may echo.
+		if strings.Contains(err.Error(), strings.Split(string(keyPEM), "\n")[1]) {
+			t.Errorf("error echoes the pasted PEM content: %q", err)
+		}
+	})
 	t.Run("invalid pem", func(t *testing.T) {
 		bad := filepath.Join(t.TempDir(), "bad.pem")
 		if err := os.WriteFile(bad, []byte("not a pem"), 0o600); err != nil {
